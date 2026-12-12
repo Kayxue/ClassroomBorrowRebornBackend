@@ -1,5 +1,5 @@
 use crate::{
-    argon_hasher::verify, constants::{REDIS_EXPIRY, get_redis_set_options}, entities::{self, prelude::*, sea_orm_active_enums::Role, *}
+    argon_hasher::verify, constants::{REDIS_EXPIRY, get_redis_set_options}, entities::{self, prelude::*, sea_orm_active_enums::Roles, *}
 };
 use axum_login::{AuthUser, AuthnBackend, AuthzBackend, UserId};
 use redis::{AsyncCommands, aio::MultiplexedConnection};
@@ -11,7 +11,7 @@ pub type AuthSession = axum_login::AuthSession<AuthBackend>;
 
 #[derive(Debug, Clone, Deserialize)]
 pub struct Credentials {
-    pub email: String,
+    pub username: String,
     pub password: String,
 }
 
@@ -46,10 +46,10 @@ impl AuthnBackend for AuthBackend {
 
     async fn authenticate(
         &self,
-        Credentials { email, password }: Self::Credentials,
+        Credentials { username, password }: Self::Credentials,
     ) -> Result<Option<Self::User>, Self::Error> {
         let user = User::find()
-            .filter(user::Column::Email.eq(email))
+            .filter(user::Column::Username.eq(username))
             .one(&self.db)
             .await?;
 
@@ -116,7 +116,7 @@ impl AuthnBackend for AuthBackend {
 }
 
 impl AuthzBackend for AuthBackend {
-    type Permission = Role;
+    type Permission = Roles;
 
     async fn has_perm(
         &self,

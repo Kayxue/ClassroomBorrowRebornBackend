@@ -4,7 +4,7 @@ static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
 use std::net::SocketAddr;
 
-use axum::{Router, routing::get};
+use axum::{Router, response::IntoResponse, routing::get};
 use axum_login::AuthManagerLayerBuilder;
 use dotenv::dotenv;
 use redis::aio::MultiplexedConnection;
@@ -25,6 +25,7 @@ mod argon_hasher;
 mod login_system;
 mod constants;
 mod routes;
+mod entities;
 
 use login_system::AuthBackend;
 use routes::classroom::classroom_router;
@@ -35,6 +36,10 @@ use routes::user::user_router;
 struct AppState {
     db: DatabaseConnection,
     redis: MultiplexedConnection,
+}
+
+async fn root() -> impl IntoResponse{
+    return "Hello World"
 }
 
 #[tokio::main]
@@ -103,10 +108,6 @@ async fn main() {
     let auth_backend = AuthBackend::new(db.clone(), redis_connection.clone());
     let auth_layer = AuthManagerLayerBuilder::new(auth_backend, session_layer).build();
 
-    let image_service_ip = env::var("IMAGE_SERVICE_IP").expect("IMAGE_SERVICE_IP must be set");
-    let image_service_api_key =
-        env::var("IMAGE_SERVICE_API_KEY").expect("IMAGE_SERVICE_API_KEY must be set");
-
     let app_state = AppState {
         db: db,
         redis: redis_connection,
@@ -121,7 +122,7 @@ async fn main() {
         .layer(ServiceBuilder::new().layer(auth_layer));
 
     let addr = SocketAddr::from(([0, 0, 0, 0], 3000));
-    tracing::debug!("listening on {addr}");
+    tracing::debug!("Listening on {addr}");
 
     let listener = tokio::net::TcpListener::bind(addr).await.unwrap();
     axum::serve(listener, app).await.unwrap();

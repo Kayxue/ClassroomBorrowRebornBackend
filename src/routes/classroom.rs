@@ -1,15 +1,12 @@
+use axum::Router;
 use axum_login::permission_required;
+
+use crate::{AppState, entities::sea_orm_active_enums::Roles, login_system::AuthBackend};
 
 pub fn classroom_router() -> Router<AppState> {
     let admin_only_route = Router::new()
-        .route("/", post(create_classroom))
-        .route("/{id}", put(update_classroom))
-        .route("/{id}/photo", put(update_classroom_photo))
-        .route("/{id}", delete(delete_classroom))
-        .route_layer(permission_required!(AuthBackend, Role::Admin));
+        .route_layer(permission_required!(AuthBackend, Roles::Admin));
 
     Router::new()
-        .route("/", get(list_classrooms))
-        .route("/{id}", get(get_classroom))
         .merge(admin_only_route)
 }
