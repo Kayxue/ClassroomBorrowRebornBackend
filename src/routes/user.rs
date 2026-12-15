@@ -1,10 +1,10 @@
 use axum::{
     Json, Router,
-    body::Bytes,
-    extract::State,
+    body::{self, Bytes},
+    extract::{Path, State},
     http::StatusCode,
     response::IntoResponse,
-    routing::{get, post},
+    routing::{get, post, put},
 };
 use axum_login::{login_required, permission_required};
 use axum_typed_multipart::{TryFromMultipart, TypedMultipart};
@@ -13,15 +13,20 @@ use redis::AsyncCommands;
 use sea_orm::{
     ActiveModelTrait,
     ActiveValue::{NotSet, Set},
+    DerivePartialModel, EntityTrait,
 };
 use serde::{Deserialize, Serialize};
 use tracing::warn;
 
 use crate::{
     AppState,
-    argon_hasher::hash,
-    constants::get_redis_set_options,
-    entities::{sea_orm_active_enums::Roles, user},
+    argon_hasher::{hash, verify},
+    constants::{REDIS_EXPIRY, get_redis_set_options},
+    entities::{
+        self,
+        sea_orm_active_enums::Roles,
+        user::{self, Entity},
+    },
     login_system::{AuthBackend, AuthSession, Credentials},
 };
 
@@ -36,6 +41,35 @@ struct RegisterBody {
     role: Roles,
     #[form_data(limit = "1MB")]
     avatar: Option<Bytes>,
+}
+
+#[derive(Serialize, Deserialize, Clone)]
+struct UpdatePasswordBody {
+    old_password: String,
+    new_password: String,
+    confirm: String,
+}
+
+#[derive(Serialize, Deserialize, Clone)]
+struct UpdateUserPasswordBody {
+    admin_password: String,
+    new_password: String,
+    confirm: String,
+}
+
+#[derive(TryFromMultipart)]
+struct UpdateSelfProfileBody {
+    username: String,
+    email: String,
+    job: String,
+    extension: String,
+    #[form_data(limit = "1MB")]
+    avatar: Option<Bytes>,
+}
+
+#[derive(Serialize, Deserialize, Clone)]
+struct UpdateUserRoleBody {
+    role: Roles,
 }
 
 #[derive(Serialize, Deserialize, Clone)]
@@ -146,17 +180,296 @@ async fn logout(mut auth_session: AuthSession) -> impl IntoResponse {
     }
 }
 
+async fn profile(session: AuthSession) -> impl IntoResponse {
+    let user_response = UserResponse::from(session.user.unwrap());
+    (StatusCode::OK, Json(user_response)).into_response()
+}
+
+async fn get_user(State(state): State<AppState>, Path(id): Path<String>) -> impl IntoResponse {
+    let mut redis = state.redis.clone();
+
+    let cached_user: Option<String> = match redis.get_ex(format!("user_{}", id), REDIS_EXPIRY).await
+    {
+        Ok(user) => user,
+        Err(e) => {
+            warn!("Failed to get user {} from Redis cache: {}", id, e);
+            None
+        }
+    };
+
+    if let Some(user_str) = cached_user {
+        if let Ok(user) = serde_json::from_str::<entities::user::Model>(&user_str) {
+            let user_response = UserResponse::from(user);
+            return (StatusCode::OK, Json(user_response)).into_response();
+        }
+    }
+
+    match user::Entity::find_by_id(id.clone()).one(&state.db).await {
+        Ok(Some(user)) => {
+            let result: Result<(), redis::RedisError> = redis
+                .set_options(
+                    format!("user_{}", user.id),
+                    serde_json::to_string(&user).unwrap(),
+                    get_redis_set_options(),
+                )
+                .await;
+            if let Err(e) = result {
+                warn!("Failed to cache user {} in Redis: {}", user.id, e);
+            }
+
+            let user_response = UserResponse::from(user);
+            (StatusCode::OK, Json(user_response)).into_response()
+        }
+        Ok(None) => (StatusCode::NOT_FOUND, "User not found").into_response(),
+        Err(_) => (StatusCode::INTERNAL_SERVER_ERROR, "Failed to fetch user").into_response(),
+    }
+}
+
+async fn update_password(
+    session: AuthSession,
+    State(state): State<AppState>,
+    Json(body): Json<UpdatePasswordBody>,
+) -> impl IntoResponse {
+    let UpdatePasswordBody {
+        old_password,
+        new_password,
+        confirm,
+    } = body;
+
+    if new_password != confirm {
+        return (
+            StatusCode::BAD_REQUEST,
+            "New password and confirm password are not same",
+        );
+    }
+
+    let user_current = session.user.unwrap();
+    let old_hashed_password = &user_current.password;
+    if verify(old_password, old_hashed_password).await.is_err() {
+        return (StatusCode::BAD_REQUEST, "Old password is not correct");
+    }
+
+    let mut new_user: user::ActiveModel = user_current.into();
+    let new_hashed_password = hash(new_password).await.unwrap();
+    new_user.password = Set(new_hashed_password);
+
+    match new_user.update(&state.db).await {
+        Ok(updated_user) => {
+            let mut redis = state.redis.clone();
+            let result: Result<(), redis::RedisError> = redis
+                .set_options(
+                    format!("user_{}", updated_user.id),
+                    serde_json::to_string(&updated_user).unwrap(),
+                    get_redis_set_options(),
+                )
+                .await;
+            if let Err(e) = result {
+                warn!(
+                    "Failed to update cache for user {} in Redis: {}",
+                    updated_user.id, e
+                );
+            }
+            (StatusCode::OK, "Password updated successfully")
+        }
+        Err(_) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Failed to update user password",
+        ),
+    }
+}
+
+async fn update_user_password(
+    session: AuthSession,
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    Json(body): Json<UpdateUserPasswordBody>,
+) -> impl IntoResponse {
+    let UpdateUserPasswordBody {
+        admin_password,
+        new_password,
+        confirm,
+    } = body;
+
+    if new_password != confirm {
+        return (
+            StatusCode::BAD_REQUEST,
+            "New password and confirm password are not same",
+        )
+            .into_response();
+    }
+
+    let user_current = session.user.unwrap();
+    let old_hashed_password = &user_current.password;
+    if verify(admin_password, old_hashed_password).await.is_err() {
+        return (StatusCode::BAD_REQUEST, "Old password is not correct").into_response();
+    }
+
+    let new_user: Option<user::ActiveModel> =
+        match user::Entity::find_by_id(&id).one(&state.db).await {
+            Ok(Some(user)) => Some(user.into()),
+            _ => None,
+        };
+
+    if new_user.is_none() {
+        return (StatusCode::BAD_REQUEST, "User not found").into_response();
+    }
+
+    let mut new_user = new_user.unwrap();
+    let new_hashed_password = hash(new_password).await.unwrap();
+    new_user.password = Set(new_hashed_password);
+
+    match new_user.update(&state.db).await {
+        Ok(updated_user) => {
+            let mut redis = state.redis.clone();
+            let result: Result<(), redis::RedisError> = redis
+                .set_options(
+                    format!("user_{}", updated_user.id),
+                    serde_json::to_string(&updated_user).unwrap(),
+                    get_redis_set_options(),
+                )
+                .await;
+            if let Err(e) = result {
+                warn!(
+                    "Failed to update cache for user {} in Redis: {}",
+                    updated_user.id, e
+                );
+            }
+            (StatusCode::OK, "Password updated successfully").into_response()
+        }
+        Err(_) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Failed to update user password",
+        )
+            .into_response(),
+    }
+}
+
+async fn update_user_role(
+    session: AuthSession,
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+    Json(body): Json<UpdateUserRoleBody>,
+) -> impl IntoResponse {
+    let UpdateUserRoleBody { role } = body;
+
+    let cur_user = session.user.unwrap();
+    if id == cur_user.id {
+        return (StatusCode::BAD_REQUEST, "You can't modify your role!").into_response();
+    }
+
+    let new_user: Option<user::ActiveModel> =
+        match user::Entity::find_by_id(&id).one(&state.db).await {
+            Ok(Some(user)) => Some(user.into()),
+            _ => None,
+        };
+
+    if new_user.is_none() {
+        return (StatusCode::BAD_REQUEST, "User not found").into_response();
+    }
+
+    let mut new_user = new_user.unwrap();
+    new_user.role = Set(role);
+
+    match new_user.update(&state.db).await {
+        Ok(updated_user) => {
+            let mut redis = state.redis.clone();
+            let result: Result<(), redis::RedisError> = redis
+                .set_options(
+                    format!("user_{}", updated_user.id),
+                    serde_json::to_string(&updated_user).unwrap(),
+                    get_redis_set_options(),
+                )
+                .await;
+            if let Err(e) = result {
+                warn!(
+                    "Failed to update cache for user {} in Redis: {}",
+                    updated_user.id, e
+                );
+            }
+            (StatusCode::OK, "Role updated successfully").into_response()
+        }
+        Err(_) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Failed to update user role",
+        )
+            .into_response(),
+    }
+}
+
+async fn update_profile(
+    session: AuthSession,
+    State(state): State<AppState>,
+    TypedMultipart(body): TypedMultipart<UpdateSelfProfileBody>,
+) -> impl IntoResponse {
+    let UpdateSelfProfileBody {
+        username,
+        email,
+        job,
+        extension,
+        avatar,
+    } = body;
+
+    let user_current = session.user.unwrap();
+
+    let mut new_user: user::ActiveModel = user_current.into();
+    new_user = user::ActiveModel {
+        username: Set(username),
+        email: Set(email),
+        job: Set(job),
+        extension: Set(extension),
+        avatar: if let Some(avat) = avatar {
+            Set(Some(avat.to_vec()))
+        } else {
+            NotSet
+        },
+        ..new_user
+    };
+
+    match new_user.update(&state.db).await {
+        Ok(updated_user) => {
+            // Update cache (ignore errors - caching is best effort)
+            let mut redis = state.redis.clone();
+            let result: Result<(), redis::RedisError> = redis
+                .set_options(
+                    format!("user_{}", updated_user.id),
+                    serde_json::to_string(&updated_user).unwrap(),
+                    get_redis_set_options(),
+                )
+                .await;
+            if let Err(e) = result {
+                warn!(
+                    "Failed to update cache for user {} in Redis: {}",
+                    updated_user.id, e
+                );
+            }
+            let user_response = UserResponse::from(updated_user);
+            (StatusCode::OK, Json(user_response)).into_response()
+        }
+        Err(_) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Failed to update profile",
+        )
+            .into_response(),
+    }
+}
+
 pub fn user_router() -> Router<AppState> {
     let admin_required_router = Router::new()
         .route("/register", post(register))
+        .route("/{id}/update_password", put(update_user_password))
+        .route("/{id}/update_role", put(update_user_role))
         .route_layer(permission_required!(AuthBackend, Roles::Admin));
 
     let login_required_router = Router::new()
         .route("/logout", get(logout))
+        .route("/profile", get(profile))
+        .route("/update_password", put(update_password))
+        .route("/update_profile", put(update_profile))
         .route_layer(login_required!(AuthBackend));
 
     Router::new()
         .route("/login", post(login))
+        .route("/{id}", get(get_user))
         .merge(admin_required_router)
         .merge(login_required_router)
 }
