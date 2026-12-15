@@ -22,10 +22,10 @@ use tower_sessions_redis_store::{
 use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt};
 
 mod argon_hasher;
-mod login_system;
 mod constants;
-mod routes;
 mod entities;
+mod login_system;
+mod routes;
 
 use login_system::AuthBackend;
 use routes::classroom::classroom_router;
@@ -38,8 +38,8 @@ struct AppState {
     redis: MultiplexedConnection,
 }
 
-async fn root() -> impl IntoResponse{
-    return "Hello World"
+async fn root() -> impl IntoResponse {
+    return "Hello World";
 }
 
 #[tokio::main]

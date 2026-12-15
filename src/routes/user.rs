@@ -1,6 +1,6 @@
 use axum::{
     Json, Router,
-    body::{self, Bytes},
+    body::Bytes,
     extract::{Path, State},
     http::StatusCode,
     response::IntoResponse,
@@ -13,7 +13,7 @@ use redis::AsyncCommands;
 use sea_orm::{
     ActiveModelTrait,
     ActiveValue::{NotSet, Set},
-    DerivePartialModel, EntityTrait,
+    EntityTrait,
 };
 use serde::{Deserialize, Serialize};
 use tracing::warn;
@@ -22,11 +22,7 @@ use crate::{
     AppState,
     argon_hasher::{hash, verify},
     constants::{REDIS_EXPIRY, get_redis_set_options},
-    entities::{
-        self,
-        sea_orm_active_enums::Roles,
-        user::{self, Entity},
-    },
+    entities::{self, sea_orm_active_enums::Roles, user},
     login_system::{AuthBackend, AuthSession, Credentials},
 };
 

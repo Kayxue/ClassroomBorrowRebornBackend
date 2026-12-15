@@ -5,8 +5,8 @@ use crate::{AppState, entities::sea_orm_active_enums::Roles, login_system::AuthB
 
 pub fn classroom_router() -> Router<AppState> {
     // let admin_only_route = Router::new()
-        // .route_layer(permission_required!(AuthBackend, Roles::Admin));
+    // .route_layer(permission_required!(AuthBackend, Roles::Admin));
 
     Router::new()
-        // .merge(admin_only_route)
+    // .merge(admin_only_route)
 }

@@ -1,5 +1,7 @@
 use crate::{
-    argon_hasher::verify, constants::{REDIS_EXPIRY, get_redis_set_options}, entities::{self, prelude::*, sea_orm_active_enums::Roles, *}
+    argon_hasher::verify,
+    constants::{REDIS_EXPIRY, get_redis_set_options},
+    entities::{self, prelude::*, sea_orm_active_enums::Roles, *},
 };
 use axum_login::{AuthUser, AuthnBackend, AuthzBackend, UserId};
 use redis::{AsyncCommands, aio::MultiplexedConnection};
@@ -65,7 +67,10 @@ impl AuthnBackend for AuthBackend {
                     )
                     .await;
                 if let Err(e) = result {
-                    warn!("Failed to cache user {} in Redis during login: {}", user.id, e);
+                    warn!(
+                        "Failed to cache user {} in Redis during login: {}",
+                        user.id, e
+                    );
                 }
                 return Ok(Some(user.clone()));
             }
@@ -76,7 +81,7 @@ impl AuthnBackend for AuthBackend {
     async fn get_user(&self, user_id: &UserId<Self>) -> Result<Option<Self::User>, Self::Error> {
         // Clone connection once for this handler
         let mut redis = self.redis.clone();
-        
+
         // Try to get from cache first
         let cached_user: Option<String> = match redis
             .get_ex(format!("user_{}", user_id.to_owned()), REDIS_EXPIRY)
@@ -88,7 +93,7 @@ impl AuthnBackend for AuthBackend {
                 None
             }
         };
-        
+
         if let Some(user_str) = cached_user {
             if let Ok(user) = serde_json::from_str::<entities::user::Model>(&user_str) {
                 return Ok(Some(user));

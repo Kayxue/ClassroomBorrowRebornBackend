@@ -4,7 +4,18 @@ use axum_typed_multipart::TryFromField;
 use sea_orm::entity::prelude::*;
 use serde::{Deserialize, Serialize};
 
-#[derive(Debug, Clone, PartialEq, Eq, EnumIter, DeriveActiveEnum, Serialize, Deserialize, Hash, TryFromField)]
+#[derive(
+    Debug,
+    Clone,
+    PartialEq,
+    Eq,
+    EnumIter,
+    DeriveActiveEnum,
+    Serialize,
+    Deserialize,
+    Hash,
+    TryFromField,
+)]
 #[sea_orm(rs_type = "Enum", db_type = "Enum", enum_name = "Roles")]
 pub enum Roles {
     #[sea_orm(string_value = "Admin")]

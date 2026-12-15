@@ -11,6 +11,6 @@ pub fn reservation_router() -> Router<AppState> {
     //     .route_layer(login_required!(AuthBackend));
 
     Router::new()
-        // .merge(admin_only_route)
-        // .merge(login_required_route)
+    // .merge(admin_only_route)
+    // .merge(login_required_route)
 }
