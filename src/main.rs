@@ -4,13 +4,22 @@ static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
 
 use std::net::SocketAddr;
 
-use axum::{Router, response::IntoResponse, routing::get};
+use axum::{
+    Router,
+    http::{
+        HeaderValue, Method,
+        header::{AUTHORIZATION, CONTENT_TYPE},
+    },
+    response::IntoResponse,
+    routing::get,
+};
 use axum_login::AuthManagerLayerBuilder;
 use dotenv::dotenv;
 use redis::aio::MultiplexedConnection;
 use sea_orm::{Database, DatabaseConnection};
 use std::env;
 use tower::ServiceBuilder;
+use tower_http::cors::{Any, CorsLayer};
 use tower_sessions::{
     Expiry, SessionManagerLayer,
     cookie::{SameSite, time::Duration},
@@ -19,7 +28,7 @@ use tower_sessions_redis_store::{
     RedisStore,
     fred::prelude::{ClientLike, Config, Pool, Server, ServerConfig},
 };
-use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt};
+use tracing_subscriber::{fmt::layer, layer::SubscriberExt, util::SubscriberInitExt};
 
 mod argon_hasher;
 mod constants;
@@ -113,12 +122,25 @@ async fn main() {
         redis: redis_connection,
     };
 
+    let cors = CorsLayer::new()
+        .allow_origin("http://localhost:3001".parse::<HeaderValue>().unwrap())
+        .allow_credentials(true)
+        .allow_methods([
+            Method::GET,
+            Method::POST,
+            Method::PUT,
+            Method::DELETE,
+            Method::OPTIONS,
+        ])
+        .allow_headers([CONTENT_TYPE, AUTHORIZATION]);
+
     let app = Router::new()
         .route("/", get(root))
         .nest("/user", user_router())
         .nest("/classroom", classroom_router())
         .nest("/reservation", reservation_router())
         .with_state(app_state)
+        .layer(cors)
         .layer(ServiceBuilder::new().layer(auth_layer));
 
     let addr = SocketAddr::from(([0, 0, 0, 0], 3000));

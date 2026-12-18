@@ -155,7 +155,7 @@ async fn register(
 async fn login(mut auth_session: AuthSession, Json(body): Json<Credentials>) -> impl IntoResponse {
     let user = match auth_session.authenticate(body).await {
         Ok(Some(user)) => user,
-        Ok(None) => return (StatusCode::UNAUTHORIZED, "Invalid email or password").into_response(),
+        Ok(None) => return (StatusCode::UNAUTHORIZED, "Invalid username or password").into_response(),
         Err(_) => {
             return (StatusCode::INTERNAL_SERVER_ERROR, "Internal server error").into_response();
         }
