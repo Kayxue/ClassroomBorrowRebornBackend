@@ -41,6 +41,8 @@ use routes::classroom::classroom_router;
 use routes::reservation::reservation_router;
 use routes::user::user_router;
 
+use crate::routes::department::department_router;
+
 #[derive(Clone)]
 struct AppState {
     db: DatabaseConnection,
@@ -139,6 +141,7 @@ async fn main() {
         .nest("/user", user_router())
         .nest("/classroom", classroom_router())
         .nest("/reservation", reservation_router())
+        .nest("/department", department_router())
         .with_state(app_state)
         .layer(cors)
         .layer(ServiceBuilder::new().layer(auth_layer));

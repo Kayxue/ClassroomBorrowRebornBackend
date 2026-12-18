@@ -4,7 +4,7 @@ use axum::{
     extract::{Path, State},
     http::StatusCode,
     response::IntoResponse,
-    routing::{get, post, put},
+    routing::{delete, get, post, put},
 };
 use axum_login::{login_required, permission_required};
 use axum_typed_multipart::{TryFromMultipart, TypedMultipart};
@@ -69,7 +69,7 @@ struct UpdateUserRoleBody {
 }
 
 #[derive(Serialize, Deserialize, Clone)]
-struct UserResponse {
+pub struct UserResponse {
     pub id: String,
     pub username: String,
     pub email: String,
@@ -155,7 +155,9 @@ async fn register(
 async fn login(mut auth_session: AuthSession, Json(body): Json<Credentials>) -> impl IntoResponse {
     let user = match auth_session.authenticate(body).await {
         Ok(Some(user)) => user,
-        Ok(None) => return (StatusCode::UNAUTHORIZED, "Invalid username or password").into_response(),
+        Ok(None) => {
+            return (StatusCode::UNAUTHORIZED, "Invalid username or password").into_response();
+        }
         Err(_) => {
             return (StatusCode::INTERNAL_SERVER_ERROR, "Internal server error").into_response();
         }
@@ -449,11 +451,38 @@ async fn update_profile(
     }
 }
 
+async fn delete_user(
+    session: AuthSession,
+    State(state): State<AppState>,
+    Path(id): Path<String>,
+) -> impl IntoResponse {
+    let user_current = session.user.unwrap();
+    if id == user_current.id {
+        return (StatusCode::BAD_REQUEST, "You can't delete your account").into_response();
+    }
+
+    match user::Entity::delete_by_id(id).exec(&state.db).await {
+        Ok(data) => {
+            if data.rows_affected <= 0 {
+                (StatusCode::BAD_REQUEST, "Couldn't find the user to delete").into_response()
+            } else {
+                (StatusCode::OK, "Successfully deleted the user").into_response()
+            }
+        }
+        Err(_) => (
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "Database operation failed",
+        )
+            .into_response(),
+    }
+}
+
 pub fn user_router() -> Router<AppState> {
     let admin_required_router = Router::new()
         .route("/register", post(register))
         .route("/{id}/update_password", put(update_user_password))
         .route("/{id}/update_role", put(update_user_role))
+        .route("/{id}/delete", delete(delete_user))
         .route_layer(permission_required!(AuthBackend, Roles::Admin));
 
     let login_required_router = Router::new()
