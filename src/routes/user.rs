@@ -316,7 +316,11 @@ async fn update_user_password(
         Ok(Some(user)) => user.into(),
         Ok(None) => return (StatusCode::BAD_REQUEST, "User not found").into_response(),
         Err(_) => {
-            return (StatusCode::INTERNAL_SERVER_ERROR, "Failed to fetch the user").into_response();
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Failed to fetch the user",
+            )
+                .into_response();
         }
     };
 
@@ -366,7 +370,11 @@ async fn update_user_role(
         Ok(Some(user)) => user.into(),
         Ok(None) => return (StatusCode::BAD_REQUEST, "User not found").into_response(),
         Err(_) => {
-            return (StatusCode::INTERNAL_SERVER_ERROR, "Failed to fetch the user").into_response();
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Failed to fetch the user",
+            )
+                .into_response();
         }
     };
     new_user.role = Set(role);
