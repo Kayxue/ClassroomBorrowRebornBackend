@@ -312,16 +312,11 @@ async fn update_user_password(
         return (StatusCode::BAD_REQUEST, "Old password is not correct").into_response();
     }
 
-    let new_user: Option<user::ActiveModel> = match User::find_by_id(&id).one(&state.db).await {
-        Ok(Some(user)) => Some(user.into()),
-        _ => None,
+    let mut new_user: user::ActiveModel = match User::find_by_id(&id).one(&state.db).await {
+        Ok(Some(user)) => user.into(),
+        _ => return (StatusCode::BAD_REQUEST, "User not found").into_response(),
     };
 
-    if new_user.is_none() {
-        return (StatusCode::BAD_REQUEST, "User not found").into_response();
-    }
-
-    let mut new_user = new_user.unwrap();
     let new_hashed_password = hash(new_password).await.unwrap();
     new_user.password = Set(new_hashed_password);
 
@@ -364,16 +359,10 @@ async fn update_user_role(
         return (StatusCode::BAD_REQUEST, "You can't modify your role!").into_response();
     }
 
-    let new_user: Option<user::ActiveModel> = match User::find_by_id(&id).one(&state.db).await {
-        Ok(Some(user)) => Some(user.into()),
-        _ => None,
+    let mut new_user: user::ActiveModel = match User::find_by_id(&id).one(&state.db).await {
+        Ok(Some(user)) => user.into(),
+        _ => return (StatusCode::BAD_REQUEST, "User not found").into_response(),
     };
-
-    if new_user.is_none() {
-        return (StatusCode::BAD_REQUEST, "User not found").into_response();
-    }
-
-    let mut new_user = new_user.unwrap();
     new_user.role = Set(role);
 
     match new_user.update(&state.db).await {
