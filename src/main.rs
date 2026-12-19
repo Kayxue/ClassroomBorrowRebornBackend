@@ -19,7 +19,7 @@ use redis::aio::MultiplexedConnection;
 use sea_orm::{Database, DatabaseConnection};
 use std::env;
 use tower::ServiceBuilder;
-use tower_http::cors::{Any, CorsLayer};
+use tower_http::cors::CorsLayer;
 use tower_sessions::{
     Expiry, SessionManagerLayer,
     cookie::{SameSite, time::Duration},
@@ -28,7 +28,7 @@ use tower_sessions_redis_store::{
     RedisStore,
     fred::prelude::{ClientLike, Config, Pool, Server, ServerConfig},
 };
-use tracing_subscriber::{fmt::layer, layer::SubscriberExt, util::SubscriberInitExt};
+use tracing_subscriber::{layer::SubscriberExt, util::SubscriberInitExt};
 
 mod argon_hasher;
 mod constants;

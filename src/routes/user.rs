@@ -13,7 +13,8 @@ use redis::AsyncCommands;
 use sea_orm::{
     ActiveModelTrait,
     ActiveValue::{NotSet, Set},
-    EntityTrait,
+    ColumnTrait, EntityTrait, QueryFilter,
+    TryInsertResult::{Conflicted, Inserted},
 };
 use serde::{Deserialize, Serialize};
 use tracing::warn;
@@ -22,7 +23,7 @@ use crate::{
     AppState,
     argon_hasher::{hash, verify},
     constants::{REDIS_EXPIRY, get_redis_set_options},
-    entities::{self, sea_orm_active_enums::Roles, user},
+    entities::{self, prelude::User, sea_orm_active_enums::Roles, user},
     login_system::{AuthBackend, AuthSession, Credentials},
 };
 
@@ -126,8 +127,12 @@ async fn register(
         },
     };
 
-    match new_user.insert(&state.db).await {
-        Ok(user) => {
+    match User::insert(new_user)
+        .on_conflict_do_nothing_on([user::Column::Username])
+        .exec_with_returning(&state.db)
+        .await
+    {
+        Ok(Inserted(user)) => {
             let mut redis = state.redis.clone();
             let result: Result<(), redis::RedisError> = redis
                 .set_options(
@@ -144,7 +149,12 @@ async fn register(
             let user_response = UserResponse::from(user);
             (StatusCode::CREATED, Json(user_response)).into_response()
         }
-        Err(_) => (
+        Ok(Conflicted) => (
+            StatusCode::BAD_REQUEST,
+            "Username is conflicted with other user",
+        )
+            .into_response(),
+        _ => (
             StatusCode::INTERNAL_SERVER_ERROR,
             "Server error: Failed to create user",
         )
@@ -202,7 +212,7 @@ async fn get_user(State(state): State<AppState>, Path(id): Path<String>) -> impl
         }
     }
 
-    match user::Entity::find_by_id(id.clone()).one(&state.db).await {
+    match User::find_by_id(&id).one(&state.db).await {
         Ok(Some(user)) => {
             let result: Result<(), redis::RedisError> = redis
                 .set_options(
@@ -302,11 +312,10 @@ async fn update_user_password(
         return (StatusCode::BAD_REQUEST, "Old password is not correct").into_response();
     }
 
-    let new_user: Option<user::ActiveModel> =
-        match user::Entity::find_by_id(&id).one(&state.db).await {
-            Ok(Some(user)) => Some(user.into()),
-            _ => None,
-        };
+    let new_user: Option<user::ActiveModel> = match User::find_by_id(&id).one(&state.db).await {
+        Ok(Some(user)) => Some(user.into()),
+        _ => None,
+    };
 
     if new_user.is_none() {
         return (StatusCode::BAD_REQUEST, "User not found").into_response();
@@ -355,11 +364,10 @@ async fn update_user_role(
         return (StatusCode::BAD_REQUEST, "You can't modify your role!").into_response();
     }
 
-    let new_user: Option<user::ActiveModel> =
-        match user::Entity::find_by_id(&id).one(&state.db).await {
-            Ok(Some(user)) => Some(user.into()),
-            _ => None,
-        };
+    let new_user: Option<user::ActiveModel> = match User::find_by_id(&id).one(&state.db).await {
+        Ok(Some(user)) => Some(user.into()),
+        _ => None,
+    };
 
     if new_user.is_none() {
         return (StatusCode::BAD_REQUEST, "User not found").into_response();
@@ -408,6 +416,25 @@ async fn update_profile(
     } = body;
 
     let user_current = session.user.unwrap();
+
+    match User::find()
+        .filter(user::Column::Email.eq(&username))
+        .filter(user::Column::Id.ne(&user_current.id))
+        .one(&state.db)
+        .await
+    {
+        Ok(Some(_)) => {
+            return (StatusCode::BAD_REQUEST, "User with new username exists").into_response();
+        }
+        Err(_) => {
+            return (
+                StatusCode::INTERNAL_SERVER_ERROR,
+                "Failed to update profile",
+            )
+                .into_response();
+        }
+        _ => (),
+    }
 
     let mut new_user: user::ActiveModel = user_current.into();
     new_user = user::ActiveModel {
@@ -461,9 +488,16 @@ async fn delete_user(
         return (StatusCode::BAD_REQUEST, "You can't delete your account").into_response();
     }
 
-    match user::Entity::delete_by_id(id).exec(&state.db).await {
-        Ok(data) => {
-            if data.rows_affected <= 0 {
+    match User::delete_by_id(&id).exec(&state.db).await {
+        Ok(result) => {
+            let mut redis = state.redis.clone();
+
+            redis
+                .del::<_, ()>(format!("user_{}", id.to_owned()))
+                .await
+                .ok();
+
+            if result.rows_affected <= 0 {
                 (StatusCode::BAD_REQUEST, "Couldn't find the user to delete").into_response()
             } else {
                 (StatusCode::OK, "Successfully deleted the user").into_response()
