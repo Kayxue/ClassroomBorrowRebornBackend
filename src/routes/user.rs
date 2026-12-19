@@ -314,7 +314,10 @@ async fn update_user_password(
 
     let mut new_user: user::ActiveModel = match User::find_by_id(&id).one(&state.db).await {
         Ok(Some(user)) => user.into(),
-        _ => return (StatusCode::BAD_REQUEST, "User not found").into_response(),
+        Ok(None) => return (StatusCode::BAD_REQUEST, "User not found").into_response(),
+        Err(_) => {
+            return (StatusCode::INTERNAL_SERVER_ERROR, "Failed to fetch users").into_response();
+        }
     };
 
     let new_hashed_password = hash(new_password).await.unwrap();
@@ -361,7 +364,10 @@ async fn update_user_role(
 
     let mut new_user: user::ActiveModel = match User::find_by_id(&id).one(&state.db).await {
         Ok(Some(user)) => user.into(),
-        _ => return (StatusCode::BAD_REQUEST, "User not found").into_response(),
+        Ok(None) => return (StatusCode::BAD_REQUEST, "User not found").into_response(),
+        Err(_) => {
+            return (StatusCode::INTERNAL_SERVER_ERROR, "Failed to fetch users").into_response();
+        }
     };
     new_user.role = Set(role);
 
